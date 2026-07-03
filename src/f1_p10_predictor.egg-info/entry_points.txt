@@ -1,0 +1,2 @@
+[console_scripts]
+f1-p10 = f1_p10_predictor.cli:main
