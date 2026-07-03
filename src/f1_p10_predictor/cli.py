@@ -4,12 +4,6 @@ import argparse
 import logging
 from pathlib import Path
 
-import pandas as pd
-
-from .data import build_prediction_rows, load_or_fetch_results
-from .features import build_features, prediction_frame
-from .model import temporal_backtest, train
-
 PROJECT_ROOT = Path.cwd()
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "fastf1"
 DEFAULT_RAW_PATH = PROJECT_ROOT / "data" / "raw" / "race_results.csv"
@@ -41,11 +35,14 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--raw-path", type=Path, default=DEFAULT_RAW_PATH)
     predict.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     predict.add_argument("--refresh", action="store_true", help="Refetch historical race results.")
+    predict.add_argument("--regularization-c", type=float, default=1.0)
+    predict.add_argument("--no-class-balance", action="store_false", dest="balance_classes")
     predict.add_argument(
         "--before-qualifying",
         action="store_true",
         help="Do not require target qualifying results; infer entrants from the latest completed race.",
     )
+    predict.set_defaults(balance_classes=True)
     predict.set_defaults(func=run_predict)
 
     backtest = subparsers.add_parser("backtest", help="Evaluate a temporal holdout backtest.")
@@ -54,12 +51,25 @@ def build_parser() -> argparse.ArgumentParser:
     backtest.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     backtest.add_argument("--raw-path", type=Path, default=DEFAULT_RAW_PATH)
     backtest.add_argument("--refresh", action="store_true", help="Refetch historical race results.")
+    backtest.add_argument("--holdout-fraction", type=float, default=0.2)
+    backtest.add_argument("--regularization-c", type=float, default=1.0)
+    backtest.add_argument("--no-class-balance", action="store_false", dest="balance_classes")
+    backtest.set_defaults(balance_classes=True)
     backtest.set_defaults(func=run_backtest)
+
+    gui = subparsers.add_parser("gui", help="Open the desktop GUI.")
+    gui.set_defaults(func=run_gui)
 
     return parser
 
 
 def run_predict(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from .data import build_prediction_rows, load_or_fetch_results
+    from .features import build_features, prediction_frame
+    from .model import train
+
     results = load_or_fetch_results(
         start_season=args.start_season,
         end_season=args.season,
@@ -82,7 +92,11 @@ def run_predict(args: argparse.Namespace) -> int:
         use_qualifying=not args.before_qualifying,
     )
     feature_rows = build_features(pd.concat([history, target_rows], ignore_index=True))
-    model = train(feature_rows[feature_rows["finish_position"].notna()].copy())
+    model = train(
+        feature_rows[feature_rows["finish_position"].notna()].copy(),
+        regularization_c=args.regularization_c,
+        balance_classes=args.balance_classes,
+    )
     pending_features = feature_rows[feature_rows["finish_position"].isna()].copy()
     probabilities = model.predict_proba(prediction_frame(feature_rows))[:, 1]
 
@@ -118,6 +132,10 @@ def run_predict(args: argparse.Namespace) -> int:
 
 
 def run_backtest(args: argparse.Namespace) -> int:
+    from .data import load_or_fetch_results
+    from .features import build_features
+    from .model import temporal_backtest
+
     results = load_or_fetch_results(
         start_season=args.start_season,
         end_season=args.end_season,
@@ -126,7 +144,12 @@ def run_backtest(args: argparse.Namespace) -> int:
         refresh=args.refresh,
     )
     features = build_features(results)
-    metrics = temporal_backtest(features)
+    metrics = temporal_backtest(
+        features,
+        holdout_fraction=args.holdout_fraction,
+        regularization_c=args.regularization_c,
+        balance_classes=args.balance_classes,
+    )
     print("\nTemporal holdout backtest")
     for key, value in metrics.items():
         if key.endswith("_rows") or key.endswith("_races"):
@@ -134,3 +157,9 @@ def run_backtest(args: argparse.Namespace) -> int:
         else:
             print(f"{key}: {value:.3f}")
     return 0
+
+
+def run_gui(args: argparse.Namespace) -> int:
+    from .gui import launch_gui
+
+    return launch_gui()

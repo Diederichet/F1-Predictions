@@ -12,7 +12,10 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from .features import CATEGORICAL_FEATURES, NUMERIC_FEATURES, model_frame
 
 
-def make_model() -> Pipeline:
+def make_model(regularization_c: float = 1.0, balance_classes: bool = True) -> Pipeline:
+    if regularization_c <= 0:
+        raise ValueError("regularization_c must be greater than 0.")
+
     numeric = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
@@ -36,20 +39,37 @@ def make_model() -> Pipeline:
             ("preprocessor", preprocessor),
             (
                 "classifier",
-                LogisticRegression(class_weight="balanced", max_iter=5000, n_jobs=None),
+                LogisticRegression(
+                    C=regularization_c,
+                    class_weight="balanced" if balance_classes else None,
+                    max_iter=5000,
+                    n_jobs=None,
+                ),
             ),
         ]
     )
 
 
-def train(features: pd.DataFrame) -> Pipeline:
+def train(
+    features: pd.DataFrame,
+    regularization_c: float = 1.0,
+    balance_classes: bool = True,
+) -> Pipeline:
     x_train, y_train = model_frame(features)
-    model = make_model()
+    model = make_model(regularization_c=regularization_c, balance_classes=balance_classes)
     model.fit(x_train, y_train)
     return model
 
 
-def temporal_backtest(features: pd.DataFrame, holdout_fraction: float = 0.2) -> dict[str, float]:
+def temporal_backtest(
+    features: pd.DataFrame,
+    holdout_fraction: float = 0.2,
+    regularization_c: float = 1.0,
+    balance_classes: bool = True,
+) -> dict[str, float]:
+    if not 0 < holdout_fraction < 1:
+        raise ValueError("holdout_fraction must be between 0 and 1.")
+
     complete = features[features["finish_position"].notna()].copy()
     races = (
         complete[["season", "round_number"]]
@@ -71,7 +91,7 @@ def temporal_backtest(features: pd.DataFrame, holdout_fraction: float = 0.2) -> 
 
     x_train, y_train = model_frame(train_features)
     x_test, y_test = model_frame(test_features)
-    model = make_model()
+    model = make_model(regularization_c=regularization_c, balance_classes=balance_classes)
     model.fit(x_train, y_train)
     probabilities = model.predict_proba(x_test)[:, 1]
 
