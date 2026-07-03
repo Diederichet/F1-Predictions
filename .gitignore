@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+
+data/cache/
+data/raw/
+outputs/
+models/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
